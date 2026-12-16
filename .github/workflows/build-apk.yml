@@ -82,13 +82,14 @@ jobs:
 
       - name: Show APK info
         run: |
-          ls -lh app/build/outputs/apk/gitHub/prod/release/
-          "$ANDROID_HOME/build-tools/37.0.0/aapt2" dump badging app/build/outputs/apk/gitHub/prod/release/*.apk | head -5
-          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs app/build/outputs/apk/gitHub/prod/release/*.apk | head -5
+          find . -name '*.apk' -exec ls -lh {} \;
+          APK=$(find . -name '*.apk' | head -1)
+          "$ANDROID_HOME/build-tools/37.0.0/aapt2" dump badging "$APK" | head -5
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs "$APK" | head -5
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: FiiFiiDS-release-apk
-          path: app/build/outputs/apk/gitHub/prod/release/*.apk
+          path: "**/*.apk"
           if-no-files-found: error
