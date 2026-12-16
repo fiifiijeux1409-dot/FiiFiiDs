@@ -1,0 +1,92 @@
+name: Build FiiFii DS APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Décompresser le code source (source.tar.xz)
+        run: |
+          tar -xJf source.tar.xz --exclude='./.github/workflows/build-apk.yml'
+          ls -la
+
+      - name: Restore binary assets (base64)
+        run: |
+          find . -name '*.b64' -print0 | while IFS= read -r -d '' f; do
+            base64 -d "$f" > "${f%.b64}"
+          done
+          chmod +x gradlew
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages
+        run: |
+          sdkmanager --licenses <<< $'y\ny\ny\ny\ny\ny\ny' || true
+          sdkmanager "platforms;android-37.0" "build-tools;37.0.0" "ndk;28.0.13004108" "cmake;3.22.1" "platform-tools"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Prepare release signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.FIIFII_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.FIIFII_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.FIIFII_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.FIIFII_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/fiifii-release.keystore"
+            KS_PASS="$KEYSTORE_PASSWORD"
+            ALIAS="$KEY_ALIAS"
+            K_PASS="$KEY_PASSWORD"
+          else
+            # No secret configured: generate a temporary keystore so the
+            # release APK is signed and installable. NOTE: updates will
+            # require uninstalling first unless a stable keystore secret
+            # is configured (see README-FiiFiiDS.md).
+            keytool -genkeypair -v \
+              -keystore "$RUNNER_TEMP/fiifii-release.keystore" \
+              -alias fiifii -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass fiifiids -keypass fiifiids \
+              -dname "CN=FiiFii DS, O=FiiFii, C=FR"
+            KS_PASS="fiifiids"
+            ALIAS="fiifii"
+            K_PASS="fiifiids"
+          fi
+          cat > local.properties <<EOF
+          sdk.dir=$ANDROID_HOME
+          MELONDS_KEYSTORE=$RUNNER_TEMP/fiifii-release.keystore
+          MELONDS_KEYSTORE_PASSWORD=$KS_PASS
+          MELONDS_KEY_ALIAS=$ALIAS
+          MELONDS_KEY_PASSWORD=$K_PASS
+          EOF
+
+      - name: Download dependencies and build release APK
+        run: ./gradlew :app:assembleGitHubProdRelease --refresh-dependencies --stacktrace
+
+      - name: Show APK info
+        run: |
+          ls -lh app/build/outputs/apk/gitHub/prod/release/
+          "$ANDROID_HOME/build-tools/37.0.0/aapt2" dump badging app/build/outputs/apk/gitHub/prod/release/*.apk | head -5
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs app/build/outputs/apk/gitHub/prod/release/*.apk | head -5
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: FiiFiiDS-release-apk
+          path: app/build/outputs/apk/gitHub/prod/release/*.apk
+          if-no-files-found: error
